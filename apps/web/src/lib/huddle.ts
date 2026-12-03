@@ -48,6 +48,7 @@ import { reactionsShown } from "./huddle-reactions";
 import { huddleSounds } from "./huddle-sounds";
 import { huddleSpeaker, type HuddleSpeaker } from "./huddle-speaker";
 import { whoSpeaks, type HuddleSpeaking } from "./huddle-speaking";
+import { clearHuddleAudioTracks, registerHuddleAudioTrack, unregisterHuddleAudioTrack } from "./huddle-transcriber";
 import { endHuddle, leaveHuddle, showHuddle, showReactions, showSpeaking, tellOfHuddle, videoQuality, type HuddleControls, type JoinedHuddle } from "./huddle-store";
 import { reconnectingSocket } from "./reconnecting-socket";
 
@@ -255,6 +256,7 @@ function voicesThrough(speaker: HuddleSpeaker, speaking: HuddleSpeaking) {
     const audio = playing.get(userId);
     if (!audio) return;
     speaking.forget(userId);
+    unregisterHuddleAudioTrack(userId);
     audio.srcObject = null;
     speaker.stop(audio);
     playing.delete(userId);
@@ -268,6 +270,7 @@ function voicesThrough(speaker: HuddleSpeaker, speaking: HuddleSpeaking) {
       playing.set(userId, audio);
       speaker.play(audio);
       speaking.hear(userId, track);
+      registerHuddleAudioTrack(userId, track);
     },
     stop,
     stopAll() {
@@ -876,7 +879,10 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
 
   // A microphone that's unplugged, or that the browser stops letting the page use, leaves its person listening.
   const microphoneGone = () => {
-    if (huddle.you) speaking.forget(huddle.you.id);
+    if (huddle.you) {
+      speaking.forget(huddle.you.id);
+      unregisterHuddleAudioTrack(huddle.you.id);
+    }
     socket.send({ type: "huddle.mute", muted: true });
     show({ muted: true, microphone: false, microphoneId: "" });
   };
@@ -902,7 +908,10 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     [voice, track] = [opened, next];
     next.enabled = !huddle.muted;
     next.addEventListener("ended", microphoneGone);
-    if (huddle.you) speaking.hear(huddle.you.id, next);
+    if (huddle.you) {
+      speaking.hear(huddle.you.id, next);
+      registerHuddleAudioTrack(huddle.you.id, next);
+    }
     show({ microphone: true, microphoneId: microphoneOf(opened) });
     // A tab the room has yet to let in, or let back in, publishes it with the room's welcome.
     if (huddle.connected) void sending.audio.swap();
@@ -1061,6 +1070,7 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     hangUp();
     letScreenSleep();
     voices.stopAll();
+    clearHuddleAudioTracks();
     speaking.stop();
     showSpeaking(new Set());
     reactions.stop();
@@ -1134,7 +1144,10 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
         if (!huddle.you) {
           sounds.joined();
           // Its own person speaks by the microphone, now that the room has said who they are.
-          if (track && huddle.microphone) speaking.hear(frame.you.id, track);
+          if (track && huddle.microphone) {
+            speaking.hear(frame.you.id, track);
+            registerHuddleAudioTrack(frame.you.id, track);
+          }
           // Whoever starts a direct message's huddle invites the others in it, which being let back in doesn't do again.
           if (invite.length > 0 && frame.people.every(({ user }) => user.id === frame.you.id)) socket.send({ type: "huddle.invite", userIds: invite });
         }

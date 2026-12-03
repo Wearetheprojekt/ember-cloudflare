@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import type { Room, UserId } from "@ember/protocol";
-import { Emoji, MessageText, Microphone, MicrophoneMute, ModernTv, MoreVert, RotateCameraRight, UserPlus, VideoCamera, VideoCameraOff, WifiWarning } from "@/components/icons/iconoir";
+import { Emoji, MessageText, Microphone, MicrophoneMute, ModernTv, MoreVert, Page, RotateCameraRight, UserPlus, VideoCamera, VideoCameraOff, WifiWarning } from "@/components/icons/iconoir";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { useCamerasAllowed, useScreensAllowed } from "@/hooks/use-account";
@@ -208,6 +208,24 @@ export function ThreadTool({ shown, onShow, ref }: { shown: boolean; onShow: (sh
   return (
     <button ref={ref} type="button" title="Thread" aria-label="Thread" aria-pressed={shown} onClick={() => onShow(!shown)} className={cn(TOOL, shown ? TOOL_ON : TOOL_OFF)}>
       <MessageText />
+    </button>
+  );
+}
+
+/** Opens the local Whisper huddle notes & transcription panel. */
+export function NotesTool({ shown, recording, onShow }: { shown: boolean; recording: boolean; onShow: (shown: boolean) => void }) {
+  const label = recording ? "Huddle notes (transcribing)" : "Huddle notes";
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={shown}
+      onClick={() => onShow(!shown)}
+      className={cn(TOOL, "relative", shown ? TOOL_ON : TOOL_OFF)}
+    >
+      <Page />
+      {recording && <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-positive" />}
     </button>
   );
 }

@@ -6,6 +6,9 @@ const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers
 const MODEL_ID = "onnx-community/whisper-tiny.en";
 
 let transcriberPromise = null;
+// ONNX Runtime Web cannot run two inferences concurrently on the same session ("Session mismatch"),
+// so every transcription job runs strictly one at a time through this queue.
+let transcribeQueue = Promise.resolve();
 
 /** Filters out common Whisper silence / hallucination markers. */
 function cleanTranscript(raw) {
@@ -93,21 +96,23 @@ self.addEventListener("message", async (event) => {
 
   if (data.type === "transcribe") {
     const { id, audio, speaker, time } = data;
-    try {
-      const transcriber = await loadTranscriber();
-      const result = await transcriber(audio, {
-        chunk_length_s: 30,
-        stride_length_s: 5,
-        return_timestamps: false,
-      });
-      const text = cleanTranscript(Array.isArray(result) ? result.map((r) => r.text).join(" ") : result?.text);
-      self.postMessage({ type: "transcript", id, text, speaker, time });
-    } catch (error) {
-      self.postMessage({
-        type: "error",
-        id,
-        message: error instanceof Error ? error.message : "Whisper transcription failed.",
-      });
-    }
+    transcribeQueue = transcribeQueue.then(async () => {
+      try {
+        const transcriber = await loadTranscriber();
+        const result = await transcriber(audio, {
+          chunk_length_s: 30,
+          stride_length_s: 5,
+          return_timestamps: false,
+        });
+        const text = cleanTranscript(Array.isArray(result) ? result.map((r) => r.text).join(" ") : result?.text);
+        self.postMessage({ type: "transcript", id, text, speaker, time });
+      } catch (error) {
+        self.postMessage({
+          type: "error",
+          id,
+          message: error instanceof Error ? error.message : "Whisper transcription failed.",
+        });
+      }
+    });
   }
 });

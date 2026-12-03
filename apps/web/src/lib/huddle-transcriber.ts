@@ -240,7 +240,7 @@ function ensureWorker(): Worker {
         prev && prev.speaker === speaker && prev.time === time
           ? [...state.entries.slice(0, -1), { ...prev, text: `${prev.text} ${text}` }]
           : [...state.entries, { id, time, speaker, text }];
-      emit({ entries, pendingChunks });
+      emit({ entries, pendingChunks, error: null });
       return;
     }
     if (data.type === "error") {

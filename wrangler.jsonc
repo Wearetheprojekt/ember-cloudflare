@@ -19,6 +19,8 @@
   // Previews below can't run Ember.
   "workers_dev": true,
   "preview_urls": false,
+  // Preserve dashboard-configured variables on every deploy so keys/settings are never wiped.
+  "keep_vars": true,
   // Workers Builds builds each branch but the production one as a Preview, which `wrangler preview` won't
   // make without this block. Empty, it gives a Preview none of the bindings below, and preview_urls gives
   // it no address, so a branch's build only checks that Ember builds.
@@ -35,7 +37,7 @@
     "directory": "apps/web/dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/*", "!/assets/*", "!/app-version.json", "!/browsers/*", "!/globe.svg", "!/logos/*", "!/lucide/*", "!/iconoir/*", "!/emojibase/*", "!/screenshots/*", "!/shortcuts/*", "!/ember-icon.png", "!/assistant-avatar.svg", "!/robots.txt"]
+    "run_worker_first": ["/*", "!/assets/*", "!/app-version.json", "!/whisper-worker.js", "!/browsers/*", "!/globe.svg", "!/logos/*", "!/lucide/*", "!/iconoir/*", "!/emojibase/*", "!/screenshots/*", "!/shortcuts/*", "!/ember-icon.png", "!/assistant-avatar.svg", "!/robots.txt"]
   },
 
   // One ChatRoom object per room, which owns its sockets, presence and (by default) its messages,

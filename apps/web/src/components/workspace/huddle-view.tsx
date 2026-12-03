@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Me, Room, User, UserId } from "@ember/protocol";
 import type { HuddlePerson } from "@ember/protocol/huddles";
 import { Collapse, Headset, MicrophoneMute, NavArrowDown, WifiWarning } from "@/components/icons/iconoir";
@@ -10,12 +10,14 @@ import { facesAway } from "@/lib/huddle-devices";
 import { STICKERS } from "@/lib/huddle-stickers";
 import { OPEN_HUDDLE, openHuddle, showHuddleSticker, showHuddleThread, takeCamerasIn, type JoinedHuddle } from "@/lib/huddle-store";
 import { cameraSizeFor, SCREEN_SHAPE, stageLayout, TILE_GAP, tilesLayout } from "@/lib/huddle-tiles";
+import { huddleTranscriptState, watchHuddleTranscript } from "@/lib/huddle-transcriber";
 import { cn } from "@/lib/utils";
 import { HuddleInviteDialog } from "./huddle-invite-dialog";
 import { HuddlePicture } from "./huddle-picture";
 import { HuddleReactions } from "./huddle-reactions";
 import { RisingReactions } from "./huddle-rising";
 import { HuddleThread } from "./huddle-thread";
+import { HuddleTranscript } from "./huddle-transcript";
 import {
   CameraTool,
   InviteTool,
@@ -23,6 +25,7 @@ import {
   LeaveButton,
   MicrophoneTool,
   MoreTool,
+  NotesTool,
   RaiseHandTool,
   ReactTool,
   ScreenTool,
@@ -320,6 +323,18 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
     showThread(false);
     threadTool.current?.focus();
   };
+  // Local Whisper huddle notes panel (mutually exclusive with Thread on narrow viewports).
+  const [notesOpen, setNotesOpen] = useState(false);
+  const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
+  const transcribing = transcript.status === "recording" || transcript.status === "loading";
+  const toggleNotes = (open: boolean) => {
+    setNotesOpen(open);
+    if (open && huddle.thread) showHuddleThread(false);
+  };
+  const openThreadFromNotes = () => {
+    setNotesOpen(false);
+    if (threadId !== undefined) showThread(true);
+  };
   return (
     <section
       ref={section}
@@ -389,7 +404,11 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
           <RisingReactions huddle={huddle} />
         </div>
         {/* A thread is its message's, so another huddle's is another thread. */}
-        {room && threadId !== undefined && huddle.thread && <HuddleThread key={threadId} room={room} me={me} messageId={threadId} autoFocus={threadAsked} onClose={closeThread} />}
+        {room && notesOpen ? (
+          <HuddleTranscript room={room} me={me} messageId={huddle.messageId} onClose={() => setNotesOpen(false)} onShowThread={openThreadFromNotes} />
+        ) : (
+          room && threadId !== undefined && huddle.thread && <HuddleThread key={threadId} room={room} me={me} messageId={threadId} autoFocus={threadAsked} onClose={closeThread} />
+        )}
       </div>
 
       <footer className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-t bg-background px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] max-md:flex max-md:justify-between max-md:gap-1.5 max-md:px-2.5">
@@ -407,7 +426,17 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
               <ScreenTool huddle={huddle} />
               <RaiseHandTool huddle={huddle} stickers />
               <ReactTool />
-              {room && threadId !== undefined && <ThreadTool ref={threadTool} shown={huddle.thread} onShow={showThread} />}
+              {room && <NotesTool shown={notesOpen} recording={transcribing} onShow={toggleNotes} />}
+              {room && threadId !== undefined && (
+                <ThreadTool
+                  ref={threadTool}
+                  shown={!notesOpen && huddle.thread}
+                  onShow={(shown) => {
+                    if (shown) setNotesOpen(false);
+                    showThread(shown);
+                  }}
+                />
+              )}
               <MoreTool onReact={react} onInvite={room ? setInviteOpener : undefined} />
             </div>
           )}

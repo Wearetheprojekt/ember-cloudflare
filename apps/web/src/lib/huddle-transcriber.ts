@@ -143,17 +143,22 @@ function detachTrack(userId: UserId) {
   connectedSources.delete(userId);
 }
 
+/** Downsamples audio to 16 kHz using boxcar averaging (anti-aliased) instead of naive point sampling. */
 function downsampleTo16k(input: Float32Array, sourceRate: number): Float32Array<ArrayBuffer> {
   if (sourceRate === TARGET_SAMPLE_RATE) return new Float32Array(input);
   const ratio = sourceRate / TARGET_SAMPLE_RATE;
-  const outputLength = Math.max(1, Math.round(input.length / ratio));
+  const outputLength = Math.max(1, Math.floor(input.length / ratio));
   const output = new Float32Array(outputLength);
   for (let i = 0; i < outputLength; i++) {
-    const pos = i * ratio;
-    const index = Math.floor(pos);
-    const frac = pos - index;
-    const next = Math.min(index + 1, input.length - 1);
-    output[i] = input[index]! * (1 - frac) + input[next]! * frac;
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) {
+      sum += input[j]!;
+      count++;
+    }
+    output[i] = count > 0 ? sum / count : input[start]!;
   }
   return output;
 }

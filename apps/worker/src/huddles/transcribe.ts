@@ -7,7 +7,8 @@ import { workspace } from "../workspace";
 // in-browser Whisper.
 
 const GROQ_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-const GROQ_MODEL = "whisper-large-v3-turbo";
+// Full whisper-large-v3 (same 8 hrs/day free tier on Groq, higher accuracy on diverse accents & names than turbo).
+const GROQ_MODEL = "whisper-large-v3";
 /** 4 MiB covers ~2 minutes of 16 kHz 16-bit mono WAV audio. */
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 const MAX_PROMPT_LENGTH = 500;
@@ -69,6 +70,7 @@ export async function transcribeHuddleAudio(request: Request, env: Env): Promise
   const upstream = new FormData();
   upstream.append("file", file, file.name || "huddle.wav");
   upstream.append("model", GROQ_MODEL);
+  upstream.append("language", "en");
   upstream.append("response_format", "json");
   upstream.append("temperature", "0");
   if (prompt) upstream.append("prompt", prompt);

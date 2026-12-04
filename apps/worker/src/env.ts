@@ -173,6 +173,11 @@ export interface Env {
   UPDATE_WORKFLOW?: string;
   BETA_WORKFLOW?: string;
   /**
+   * Optional Groq API key (`gsk_...`) for high-accuracy huddle transcription using
+   * `whisper-large-v3-turbo` directly via Groq's API (bypassing Cloudflare Workers AI).
+   */
+  GROQ_API_KEY?: string;
+  /**
    * Any value but a blank one lets plain HTTP through rather than redirecting it to HTTPS, and leaves
    * out HSTS. Loopback addresses, where `wrangler dev` serves, never need it.
    */

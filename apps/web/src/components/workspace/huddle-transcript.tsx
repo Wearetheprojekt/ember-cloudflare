@@ -5,6 +5,7 @@ import { useNameOf } from "@/hooks/use-directory";
 import { useRoomApart } from "@/hooks/use-room-apart";
 import {
   buildSummaryMessageHtml,
+  checkTranscriptionProvider,
   clearHuddleTranscript,
   formatTranscriptMarkdown,
   huddleTranscriptState,
@@ -38,6 +39,10 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    void checkTranscriptionProvider();
+  }, []);
+
+  useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [transcript.entries.length]);
@@ -45,10 +50,11 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
   const recording = transcript.status === "recording";
   const loading = transcript.status === "loading";
   const hasEntries = transcript.entries.length > 0;
+  const usingGroq = transcript.provider === "groq";
 
   const toggleRecording = () => {
     if (recording || loading) stopHuddleTranscription();
-    else startHuddleTranscription(nameOf);
+    else void startHuddleTranscription(nameOf);
   };
 
   const copyTranscript = async () => {
@@ -145,9 +151,11 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {!hasEntries ? (
           <div className="flex h-full flex-col items-center justify-center text-center text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">Local Whisper transcription</p>
+            <p className="font-medium text-foreground">{usingGroq ? "Whisper Large-v3-Turbo" : "Local Whisper transcription"}</p>
             <p className="mt-1 max-w-[26ch] text-xs leading-5">
-              Runs open-source Whisper directly in your browser (no Cloudflare Workers AI). First start downloads the ~40 MB model once.
+              {usingGroq
+                ? "High-accuracy huddle transcription powered directly by Groq Whisper (no Cloudflare Workers AI)."
+                : "Runs open-source Whisper directly in your browser (no Cloudflare Workers AI). Add GROQ_API_KEY in Cloudflare for Whisper Large-v3-Turbo."}
             </p>
           </div>
         ) : (
@@ -163,7 +171,7 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
             ))}
           </ul>
         )}
-        {transcript.pendingChunks > 0 && <p className="mt-2 text-center text-xs text-muted-foreground">Transcribing audio locally…</p>}
+        {transcript.pendingChunks > 0 && <p className="mt-2 text-center text-xs text-muted-foreground">{usingGroq ? "Transcribing with Groq Whisper…" : "Transcribing audio locally…"}</p>}
       </div>
 
       <div className="border-t bg-surface p-3">
@@ -186,7 +194,11 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
           )}
         </button>
         <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
-          {transcript.device ? `Running locally on ${transcript.device.toUpperCase()}` : "100% local in-browser Whisper"}
+          {usingGroq
+            ? "Powered by Groq Whisper Large-v3-Turbo"
+            : transcript.device
+              ? `Running locally on ${transcript.device.toUpperCase()}`
+              : "100% local in-browser Whisper"}
         </p>
       </div>
     </aside>

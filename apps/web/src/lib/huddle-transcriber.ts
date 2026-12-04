@@ -1,11 +1,12 @@
 import { ASSISTANT_ID, ASSISTANT_NAME, type User, type UserId } from "@ember/protocol";
 import { isSpeaking, joinedHuddle } from "./huddle-store";
 
-// Local in-browser Whisper transcription for Huddles.
-// Captures the huddle's mixed WebRTC audio (local mic + remote participants), downsamples to 16 kHz mono,
-// and transcribes locally in `/whisper-worker.js` using open-source Whisper (zero Cloudflare Workers AI).
+// Huddle transcription (100% bypassing Cloudflare Workers AI).
+// Uses Groq's free-tier `whisper-large-v3-turbo` via `/api/huddles/transcribe` whenever `GROQ_API_KEY`
+// is configured on the Worker, and falls back automatically to local in-browser Whisper (`/whisper-worker.js`).
 
 export type TranscriberStatus = "idle" | "loading" | "recording" | "error";
+export type TranscriberProvider = "groq" | "local";
 
 export interface TranscriptEntry {
   id: string;
@@ -16,6 +17,7 @@ export interface TranscriptEntry {
 
 export interface HuddleTranscriptState {
   status: TranscriberStatus;
+  provider: TranscriberProvider | null;
   progress: number;
   device: string | null;
   entries: TranscriptEntry[];
@@ -24,9 +26,12 @@ export interface HuddleTranscriptState {
 }
 
 const TARGET_SAMPLE_RATE = 16_000;
-const CHUNK_MAX_SECONDS = 12;
+const CHUNK_MAX_SECONDS_LOCAL = 12;
+const CHUNK_MAX_SECONDS_GROQ = 18;
 const SILENCE_FLUSH_SECONDS = 1.8;
-const MIN_SPEECH_SECONDS = 2.5;
+const MIN_SPEECH_SECONDS_LOCAL = 2.5;
+// Groq counts at least 10s per request, so waiting for ~8s of speech maximizes the 8 hrs/day free quota.
+const MIN_SPEECH_SECONDS_GROQ = 8.0;
 const SPEECH_RMS_THRESHOLD = 0.008;
 
 const activeTracks = new Map<UserId, MediaStreamTrack>();
@@ -34,6 +39,7 @@ const listeners = new Set<() => void>();
 
 let state: HuddleTranscriptState = {
   status: "idle",
+  provider: null,
   progress: 0,
   device: null,
   entries: [],
@@ -42,6 +48,8 @@ let state: HuddleTranscriptState = {
 };
 
 let worker: Worker | null = null;
+let groqQueue: Promise<void> = Promise.resolve();
+let providerCheck: Promise<TranscriberProvider> | null = null;
 let audioContext: AudioContext | null = null;
 let mixerNode: GainNode | null = null;
 let processorNode: ScriptProcessorNode | null = null;
@@ -70,6 +78,23 @@ export function watchHuddleTranscript(listener: () => void): () => void {
 /** Current huddle transcript state snapshot. */
 export function huddleTranscriptState(): HuddleTranscriptState {
   return state;
+}
+
+/** Checks whether the server has `GROQ_API_KEY` configured, caching the result for this session. */
+export function checkTranscriptionProvider(): Promise<TranscriberProvider> {
+  if (providerCheck) return providerCheck;
+  providerCheck = fetch("/api/huddles/transcribe/status", { credentials: "same-origin" })
+    .then(async (res) => {
+      if (!res.ok) return "local" as const;
+      const data = (await res.json()) as { provider?: unknown };
+      return data.provider === "groq" ? ("groq" as const) : ("local" as const);
+    })
+    .catch(() => "local" as const)
+    .then((provider) => {
+      emit({ provider });
+      return provider;
+    });
+  return providerCheck;
 }
 
 /** Registers a huddle participant's audio track (local mic or remote peer) for mixing. */
@@ -118,7 +143,7 @@ function detachTrack(userId: UserId) {
   connectedSources.delete(userId);
 }
 
-function downsampleTo16k(input: Float32Array, sourceRate: number): Float32Array {
+function downsampleTo16k(input: Float32Array, sourceRate: number): Float32Array<ArrayBuffer> {
   if (sourceRate === TARGET_SAMPLE_RATE) return new Float32Array(input);
   const ratio = sourceRate / TARGET_SAMPLE_RATE;
   const outputLength = Math.max(1, Math.round(input.length / ratio));
@@ -131,6 +156,36 @@ function downsampleTo16k(input: Float32Array, sourceRate: number): Float32Array 
     output[i] = input[index]! * (1 - frac) + input[next]! * frac;
   }
   return output;
+}
+
+/** Encodes 16 kHz mono Float32 samples into a compact 16-bit PCM WAV Blob for Groq Whisper. */
+function encodeWav16k(samples: Float32Array): Blob {
+  const dataBytes = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, TARGET_SAMPLE_RATE, true);
+  view.setUint32(28, TARGET_SAMPLE_RATE * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]!));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
 }
 
 function rmsOf(samples: Float32Array): number {
@@ -165,6 +220,15 @@ function dominantSpeakerName(): string {
   return "Huddle";
 }
 
+/** Builds a short spelling-hint prompt containing participant names for higher Groq accuracy. */
+function transcriptionPrompt(): string {
+  const huddle = joinedHuddle();
+  const names = huddle ? huddle.people.map((p) => resolveSpeakerName(p.user)).filter(Boolean) : [];
+  const unique = [...new Set(names)].slice(0, 12);
+  const parts = ["ProjektChat", "The Projekt", ...unique];
+  return `Team huddle. Speakers and terms: ${parts.join(", ")}.`;
+}
+
 function sampleActiveSpeakers() {
   const huddle = joinedHuddle();
   if (!huddle) return;
@@ -175,8 +239,59 @@ function sampleActiveSpeakers() {
   }
 }
 
+function appendEntry(id: string, time: string, speaker: string, text: string) {
+  const pendingChunks = Math.max(0, state.pendingChunks - 1);
+  const cleaned = text.trim();
+  if (!cleaned) {
+    emit({ pendingChunks });
+    return;
+  }
+  const prev = state.entries.at(-1);
+  // Merge consecutive chunks from the same speaker within the same minute for cleaner notes.
+  const entries =
+    prev && prev.speaker === speaker && prev.time === time
+      ? [...state.entries.slice(0, -1), { ...prev, text: `${prev.text} ${cleaned}` }]
+      : [...state.entries, { id, time, speaker, text: cleaned }];
+  emit({ entries, pendingChunks, error: null });
+}
+
+function sendChunkToGroq(id: string, audio: Float32Array, speaker: string, time: string) {
+  const wav = encodeWav16k(audio);
+  const prompt = transcriptionPrompt();
+  groqQueue = groqQueue.then(async () => {
+    try {
+      const form = new FormData();
+      form.append("file", wav, `${id}.wav`);
+      form.append("prompt", prompt);
+      const res = await fetch("/api/huddles/transcribe", {
+        method: "POST",
+        credentials: "same-origin",
+        body: form,
+      });
+      if (!res.ok) {
+        let message = `Transcription failed (${res.status})`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data?.error) message = data.error;
+        } catch {
+          // Ignore non-JSON error body.
+        }
+        emit({ pendingChunks: Math.max(0, state.pendingChunks - 1), error: message });
+        return;
+      }
+      const data = (await res.json()) as { text?: string };
+      appendEntry(id, time, speaker, data.text ?? "");
+    } catch (error) {
+      emit({
+        pendingChunks: Math.max(0, state.pendingChunks - 1),
+        error: error instanceof Error ? error.message : "Could not reach transcription service.",
+      });
+    }
+  });
+}
+
 function flushBuffer() {
-  if (!worker || bufferedSamples === 0 || !speechDetected) {
+  if (bufferedSamples === 0 || !speechDetected) {
     pcmBuffers = [];
     bufferedSamples = 0;
     speechDetected = false;
@@ -200,6 +315,12 @@ function flushBuffer() {
   silenceSamples = 0;
   speakerCounts = new Map();
 
+  if (state.provider === "groq") {
+    emit({ pendingChunks: state.pendingChunks + 1 });
+    sendChunkToGroq(id, merged, speaker, time);
+    return;
+  }
+  if (!worker) return;
   emit({ pendingChunks: state.pendingChunks + 1 });
   worker.postMessage({ type: "transcribe", id, audio: merged, speaker, time }, [merged.buffer]);
 }
@@ -225,22 +346,11 @@ function ensureWorker(): Worker {
       return;
     }
     if (data.type === "transcript") {
-      const text = typeof data.text === "string" ? data.text.trim() : "";
+      const text = typeof data.text === "string" ? data.text : "";
       const speaker = typeof data.speaker === "string" ? data.speaker : "Speaker";
       const time = typeof data.time === "string" ? data.time : formatClock(new Date());
       const id = typeof data.id === "string" ? data.id : crypto.randomUUID();
-      const pendingChunks = Math.max(0, state.pendingChunks - 1);
-      if (!text) {
-        emit({ pendingChunks });
-        return;
-      }
-      const prev = state.entries.at(-1);
-      // Merge consecutive chunks from the same speaker within the same minute for cleaner notes.
-      const entries =
-        prev && prev.speaker === speaker && prev.time === time
-          ? [...state.entries.slice(0, -1), { ...prev, text: `${prev.text} ${text}` }]
-          : [...state.entries, { id, time, speaker, text }];
-      emit({ entries, pendingChunks, error: null });
+      appendEntry(id, time, speaker, text);
       return;
     }
     if (data.type === "error") {
@@ -256,18 +366,27 @@ function ensureWorker(): Worker {
   return created;
 }
 
-/** Starts local in-browser Whisper transcription of the current huddle's audio. */
-export function startHuddleTranscription(nameOf: (user: User) => string): void {
+/** Starts huddle transcription (Groq Whisper Large-v3-Turbo when configured, else local in-browser Whisper). */
+export async function startHuddleTranscription(nameOf: (user: User) => string): Promise<void> {
   if (state.status === "recording" || state.status === "loading") return;
-  if (typeof window === "undefined" || !("AudioContext" in window) || !("Worker" in window)) {
-    emit({ status: "error", error: "This browser doesn't support local audio transcription." });
+  if (typeof window === "undefined" || !("AudioContext" in window)) {
+    emit({ status: "error", error: "This browser doesn't support audio capture." });
     return;
   }
   resolveSpeakerName = nameOf;
-  emit({ status: state.device ? "recording" : "loading", error: null });
+  emit({ status: "loading", error: null });
 
-  const w = ensureWorker();
-  w.postMessage({ type: "load" });
+  const provider = await checkTranscriptionProvider();
+  if (provider === "local") {
+    if (!("Worker" in window)) {
+      emit({ status: "error", error: "This browser doesn't support local audio transcription." });
+      return;
+    }
+    emit({ status: state.device ? "recording" : "loading" });
+    ensureWorker().postMessage({ type: "load" });
+  } else {
+    emit({ status: "recording", device: "groq" });
+  }
 
   try {
     const ctx = new AudioContext();
@@ -286,6 +405,9 @@ export function startHuddleTranscription(nameOf: (user: User) => string): void {
     silent.connect(ctx.destination);
 
     for (const [userId, track] of activeTracks) attachTrack(userId, track);
+
+    const maxSeconds = provider === "groq" ? CHUNK_MAX_SECONDS_GROQ : CHUNK_MAX_SECONDS_LOCAL;
+    const minSpeechSeconds = provider === "groq" ? MIN_SPEECH_SECONDS_GROQ : MIN_SPEECH_SECONDS_LOCAL;
 
     processor.onaudioprocess = (event: AudioProcessingEvent) => {
       const input = event.inputBuffer.getChannelData(0);
@@ -308,7 +430,7 @@ export function startHuddleTranscription(nameOf: (user: User) => string): void {
 
       const bufferedSeconds = bufferedSamples / TARGET_SAMPLE_RATE;
       const silenceSeconds = silenceSamples / TARGET_SAMPLE_RATE;
-      if (bufferedSeconds >= CHUNK_MAX_SECONDS || (bufferedSeconds >= MIN_SPEECH_SECONDS && silenceSeconds >= SILENCE_FLUSH_SECONDS)) {
+      if (bufferedSeconds >= maxSeconds || (bufferedSeconds >= minSpeechSeconds && silenceSeconds >= SILENCE_FLUSH_SECONDS)) {
         flushBuffer();
       }
     };
@@ -319,7 +441,7 @@ export function startHuddleTranscription(nameOf: (user: User) => string): void {
   }
 }
 
-/** Stops capturing huddle audio and flushes any remaining speech buffer to Whisper. */
+/** Stops capturing huddle audio and flushes any remaining speech buffer. */
 export function stopHuddleTranscription(): void {
   flushBuffer();
   for (const userId of [...connectedSources.keys()]) detachTrack(userId);

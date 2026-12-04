@@ -151,7 +151,7 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {!hasEntries ? (
           <div className="flex h-full flex-col items-center justify-center text-center text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">{usingGroq ? "Whisper Large-v3-Turbo" : "Local Whisper transcription"}</p>
+            <p className="font-medium text-foreground">{usingGroq ? "Groq Whisper Large-v3" : "Local Whisper transcription"}</p>
             <p className="mt-1 max-w-[26ch] text-xs leading-5">
               {usingGroq
                 ? "High-accuracy huddle transcription powered directly by Groq Whisper (no Cloudflare Workers AI)."
@@ -195,7 +195,7 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
         </button>
         <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
           {usingGroq
-            ? "Powered by Groq Whisper Large-v3-Turbo"
+            ? "Powered by Groq Whisper Large-v3"
             : transcript.device
               ? `Running locally on ${transcript.device.toUpperCase()}`
               : "100% local in-browser Whisper"}

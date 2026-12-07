@@ -1,3 +1,4 @@
+import { ASSISTANT_ID, ASSISTANT_NAME } from "@ember/protocol";
 import { credentialsOf } from "../auth";
 import type { Env } from "../env";
 import { workspace } from "../workspace";
@@ -102,4 +103,67 @@ export async function transcribeHuddleAudio(request: Request, env: Env): Promise
   const data = (await response.json()) as { text?: unknown };
   const text = typeof data.text === "string" ? cleanText(data.text) : "";
   return Response.json({ text }, { headers: { "Cache-Control": "no-store" } });
+}
+
+interface TranscriptEntryInput {
+  time: string;
+  speaker: string;
+  text: string;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * `POST /api/huddles/transcribe/deliver`: delivers a finished huddle transcript straight into the
+ * caller's private 1-on-1 DM with `@ProjektBot` so only the huddle host receives it privately.
+ */
+export async function deliverHuddleTranscript(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  const me = credentials && (await workspace(env).me(credentials));
+  if (!credentials || !me) return problem(401, "Not signed in");
+
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return problem(400, "Expected JSON body");
+  }
+  const body = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+  const roomName = typeof body.roomName === "string" && body.roomName.trim() ? body.roomName.trim().slice(0, 120) : "Huddle";
+  const rawEntries = Array.isArray(body.entries) ? body.entries : [];
+  const entries: TranscriptEntryInput[] = [];
+  for (const item of rawEntries) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const text = typeof rec.text === "string" ? rec.text.trim() : "";
+    if (!text) continue;
+    entries.push({
+      time: typeof rec.time === "string" ? rec.time.slice(0, 32) : "",
+      speaker: typeof rec.speaker === "string" && rec.speaker.trim() ? rec.speaker.trim().slice(0, 80) : "Speaker",
+      text: text.slice(0, 2000),
+    });
+  }
+  if (entries.length === 0) return problem(422, "Transcript is empty");
+
+  const started = await workspace(env).startDirect(credentials, [ASSISTANT_ID]);
+  if (!started) return problem(401, "Not signed in");
+  if ("refusedBy" in started) return problem(403, `Could not open direct message with ${ASSISTANT_NAME}`);
+
+  const dmRoomId = started.room.id;
+  const items = entries
+    .map((e) => `<li><strong>${e.time ? `[${escapeHtml(e.time)}] ` : ""}${escapeHtml(e.speaker)}:</strong> ${escapeHtml(e.text)}</li>`)
+    .join("");
+  const html = `<p><strong>Huddle Transcript — ${escapeHtml(roomName)}</strong></p><ul>${items}</ul>`;
+
+  const posted = await env.CHAT_ROOM.getByName(dmRoomId).createBotMessage(
+    dmRoomId,
+    { bot: { id: ASSISTANT_ID, name: ASSISTANT_NAME }, authorizedAt: Date.now() },
+    html,
+  );
+  if (!posted || typeof posted === "string") {
+    return problem(500, typeof posted === "string" ? posted : "Could not deliver huddle transcript");
+  }
+  return Response.json({ roomId: dmRoomId }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }

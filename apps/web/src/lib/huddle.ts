@@ -48,7 +48,7 @@ import { reactionsShown } from "./huddle-reactions";
 import { huddleSounds } from "./huddle-sounds";
 import { huddleSpeaker, type HuddleSpeaker } from "./huddle-speaker";
 import { whoSpeaks, type HuddleSpeaking } from "./huddle-speaking";
-import { clearHuddleAudioTracks, registerHuddleAudioTrack, unregisterHuddleAudioTrack } from "./huddle-transcriber";
+import { clearHuddleAudioTracks, registerHuddleAudioTrack, resetHuddleTranscript, unregisterHuddleAudioTrack } from "./huddle-transcriber";
 import { endHuddle, leaveHuddle, showHuddle, showReactions, showSpeaking, tellOfHuddle, videoQuality, type HuddleControls, type JoinedHuddle } from "./huddle-store";
 import { reconnectingSocket } from "./reconnecting-socket";
 
@@ -695,6 +695,8 @@ function receivingConnection({ kind, vital, receivable, wanted, byName, size, pl
 /** Joins room `roomId`'s huddle, which starts it when nobody's in it, leaving any the tab was in. */
 export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invite = [] }: HuddleJoin): void {
   leaveHuddle();
+  // Always start every new huddle with a clean transcript slate.
+  resetHuddleTranscript();
   /** The microphone the tab speaks through, and its track, until its person chooses another. */
   let voice = microphone;
   let track = voice?.getAudioTracks()[0] ?? null;

@@ -58,6 +58,8 @@ interface Props {
   /** Its room, whose people are. */
   room: Room;
   meId: UserId;
+  /** Only the huddle host (first person holding the call) can invite @ProjektBot as AI notetaker. */
+  isHost?: boolean;
   /** The button that opened it, which has the focus back once it closes. */
   opener: HTMLElement;
   onClose: () => void;
@@ -72,7 +74,7 @@ interface Props {
  * a search by name, which it keeps once it has one. One invitation names as many people as a huddle
  * takes, so once that many are ticked the rest can't be.
  */
-export function HuddleInviteDialog({ huddle, room, meId, opener, onClose, onFailed }: Props) {
+export function HuddleInviteDialog({ huddle, room, meId, isHost = false, opener, onClose, onFailed }: Props) {
   const nameOf = useNameOf();
   const joinsNone = useJoinsNoHuddle();
   const flash = useFlash();
@@ -176,41 +178,43 @@ export function HuddleInviteDialog({ huddle, room, meId, opener, onClose, onFail
           People in {place} who aren’t in the huddle. Ember rings whoever you invite, unless they’ve turned {direct ? "its" : "the room’s"} notifications off.
         </DialogDescription>
 
-        {/* AI Notetaker invite row: lets anyone invite @ProjektBot into the huddle like Fireflies. */}
-        <div className="mt-4 flex items-center gap-3 rounded-[10px] border bg-surface px-3 py-2.5">
-          <img src="/assistant-avatar.svg" alt="" className="size-9 shrink-0 rounded-full object-cover" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold text-foreground">{ASSISTANT_NAME}</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                <Sparks className="size-2.5" />
-                Notetaker
-              </span>
+        {/* AI Notetaker invite row: only the huddle host can invite @ProjektBot into the call. */}
+        {isHost && (
+          <div className="mt-4 flex items-center gap-3 rounded-[10px] border bg-surface px-3 py-2.5">
+            <img src="/assistant-avatar.svg" alt="" className="size-9 shrink-0 rounded-full object-cover" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold text-foreground">{ASSISTANT_NAME}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                  <Sparks className="size-2.5" />
+                  Notetaker
+                </span>
+              </div>
+              <p className="truncate text-xs text-muted-foreground">
+                {transcript.botJoined ? "In this huddle taking live notes" : "Transcribes the call & sends notes to your DM"}
+              </p>
             </div>
-            <p className="truncate text-xs text-muted-foreground">
-              {transcript.botJoined ? "In this huddle taking live notes" : "Joins the huddle & documents notes in the thread"}
-            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (transcript.botJoined) {
+                  removeProjektBotFromHuddle();
+                  flash("notice", `${ASSISTANT_NAME} left the huddle.`);
+                } else {
+                  inviteProjektBotToHuddle(nameOf);
+                  flash("notice", `${ASSISTANT_NAME} joined the huddle to take notes.`);
+                }
+                onClose();
+              }}
+              className={cn(
+                "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-xs font-semibold",
+                transcript.botJoined ? "border bg-background text-foreground hover:bg-hover" : "bg-foreground text-background hover:opacity-90",
+              )}
+            >
+              {transcript.botJoined ? "Remove" : "Invite"}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (transcript.botJoined) {
-                removeProjektBotFromHuddle();
-                flash("notice", `${ASSISTANT_NAME} left the huddle.`);
-              } else {
-                inviteProjektBotToHuddle(nameOf);
-                flash("notice", `${ASSISTANT_NAME} joined the huddle to take notes.`);
-              }
-              onClose();
-            }}
-            className={cn(
-              "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-xs font-semibold",
-              transcript.botJoined ? "border bg-background text-foreground hover:bg-hover" : "bg-foreground text-background hover:opacity-90",
-            )}
-          >
-            {transcript.botJoined ? "Remove" : "Invite"}
-          </button>
-        </div>
+        )}
 
         {searchable && (
           // A label, so a tap anywhere on it reaches the field.

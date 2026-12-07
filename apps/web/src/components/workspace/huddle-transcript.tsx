@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ASSISTANT_NAME, type Me, type Room } from "@ember/protocol";
-import { CheckCircle, Copy, Page, Sparks, Trash, WarningTriangle, Xmark } from "@/components/icons/iconoir";
+import { ASSISTANT_NAME } from "@ember/protocol";
+import { CheckCircle, Copy, Page, Send, Trash, WarningTriangle, Xmark } from "@/components/icons/iconoir";
 import { useNameOf } from "@/hooks/use-directory";
-import { useRoomApart } from "@/hooks/use-room-apart";
 import {
-  buildSummaryMessageHtml,
   checkTranscriptionProvider,
   clearHuddleTranscript,
+  deliverTranscriptToHostDm,
   formatTranscriptMarkdown,
   huddleTranscriptState,
   removeProjektBotFromHuddle,
@@ -16,25 +15,19 @@ import {
 import { cn } from "@/lib/utils";
 
 interface Props {
-  room: Room;
-  me: Me;
-  /** The room's message of the huddle, so summaries post neatly into the huddle's thread. */
-  messageId?: string;
   onClose: () => void;
-  /** Opens the huddle thread after posting so the user can watch @ProjektBot reply. */
-  onShowThread?: () => void;
 }
 
 /**
- * Local in-browser Whisper transcription panel for a huddle. Runs open-source Whisper entirely on the
- * user's device (bypassing Cloudflare Workers AI) and lets anyone send the transcript to @ProjektBot
- * (xAI Grok) to post structured meeting notes into the huddle's thread.
+ * Host-only huddle transcription panel. Transcribes via Groq Whisper Large-v3 (or local Whisper fallback)
+ * and automatically delivers the finished transcript straight into the host's private DM with `@ProjektBot`
+ * when the huddle ends (or on demand), clearing the old record for the next call.
  */
-export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }: Props) {
+export function HuddleTranscript({ onClose }: Props) {
   const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
   const nameOf = useNameOf();
-  const { frames, status: roomStatus } = useRoomApart(room.id, me.id);
   const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -68,20 +61,14 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
     }
   };
 
-  const summarizeWithBot = () => {
-    if (!hasEntries || roomStatus !== "open") return;
-    if (recording || loading || transcript.botJoined) removeProjektBotFromHuddle();
-    const body = buildSummaryMessageHtml(transcript.entries);
-    const ok = frames.send({
-      type: "message.create",
-      clientMessageId: crypto.randomUUID(),
-      body,
-      ...(messageId !== undefined && { parentId: messageId, alsoSend: false }),
-    });
-    if (ok) {
+  const sendToDmNow = async () => {
+    if (!hasEntries || sending) return;
+    setSending(true);
+    const delivered = await deliverTranscriptToHostDm();
+    setSending(false);
+    if (delivered) {
       setSent(true);
       setTimeout(() => setSent(false), 3500);
-      onShowThread?.();
     }
   };
 
@@ -153,9 +140,9 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
           <div className="flex h-full flex-col items-center justify-center text-center text-sm text-muted-foreground">
             <p className="font-medium text-foreground">{usingGroq ? "Groq Whisper Large-v3" : "Local Whisper transcription"}</p>
             <p className="mt-1 max-w-[26ch] text-xs leading-5">
-              {usingGroq
-                ? "High-accuracy huddle transcription powered directly by Groq Whisper (no Cloudflare Workers AI)."
-                : "Runs open-source Whisper directly in your browser (no Cloudflare Workers AI). Add GROQ_API_KEY in Cloudflare for Whisper Large-v3-Turbo."}
+              {sent
+                ? `Transcript sent privately to your DM with @${ASSISTANT_NAME}.`
+                : `When the call ends, @${ASSISTANT_NAME} will immediately send the full transcript privately to your DM and clear it for the next call.`}
             </p>
           </div>
         ) : (
@@ -177,28 +164,28 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
       <div className="border-t bg-surface p-3">
         <button
           type="button"
-          disabled={!hasEntries || roomStatus !== "open"}
-          onClick={summarizeWithBot}
+          disabled={!hasEntries || sending}
+          onClick={() => void sendToDmNow()}
           className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 text-[13px] font-semibold text-background hover:opacity-90 disabled:cursor-default disabled:opacity-40"
         >
           {sent ? (
             <>
               <CheckCircle className="size-4" />
-              Sent to @{ASSISTANT_NAME}
+              Sent to your DM
             </>
           ) : (
             <>
-              <Sparks className="size-4" />
-              Summarize with @{ASSISTANT_NAME}
+              <Send className="size-4" />
+              {sending ? "Sending to your DM…" : `Send to my DM with @${ASSISTANT_NAME}`}
             </>
           )}
         </button>
         <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
           {usingGroq
-            ? "Powered by Groq Whisper Large-v3"
+            ? "Auto-sends to your DM when you leave • Groq Whisper"
             : transcript.device
-              ? `Running locally on ${transcript.device.toUpperCase()}`
-              : "100% local in-browser Whisper"}
+              ? `Auto-sends to your DM when you leave • Local ${transcript.device.toUpperCase()}`
+              : "Auto-sends to your DM when you leave"}
         </p>
       </div>
     </aside>

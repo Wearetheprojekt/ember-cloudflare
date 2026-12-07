@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { Me, Room, User, UserId } from "@ember/protocol";
+import { ASSISTANT_NAME, type Me, type Room, type User, type UserId } from "@ember/protocol";
 import type { HuddlePerson } from "@ember/protocol/huddles";
-import { Collapse, Headset, MicrophoneMute, NavArrowDown, WifiWarning } from "@/components/icons/iconoir";
+import { Collapse, Headset, MicrophoneMute, NavArrowDown, Sparks, WifiWarning } from "@/components/icons/iconoir";
 import { useHuddleVideo } from "@/hooks/use-account";
 import { useNameOf } from "@/hooks/use-directory";
 import { useIsSpeaking } from "@/hooks/use-huddle";
@@ -204,6 +204,44 @@ function Stage({ label, stream, shape, width, onShape, className }: StageProps) 
   );
 }
 
+interface NotetakerTileProps {
+  recording: boolean;
+  loading: boolean;
+  progress: number;
+  className: string;
+  onOpenNotes: () => void;
+}
+
+/** @ProjektBot's participant tile when invited into a huddle as a Fireflies-style AI notetaker. */
+function NotetakerTile({ recording, loading, progress, className, onOpenNotes }: NotetakerTileProps) {
+  return (
+    <li className={cn(TILE, recording && "border-positive/60", className)}>
+      <img
+        src="/assistant-avatar.svg"
+        alt={ASSISTANT_NAME}
+        className="row-start-2 aspect-square h-auto w-[min(40cqw,96px,calc(100cqh-50px))] rounded-[16%] object-cover"
+      />
+      <span className={STICKER_CORNER}>
+        <span className={STICKER}>
+          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", recording ? "animate-pulse bg-positive" : "bg-muted-foreground")} />
+          <span className="truncate @max-[11rem]:hidden">{loading ? `Loading ${progress}%` : recording ? "Taking notes" : "Notetaker"}</span>
+        </span>
+      </span>
+      <span className={CAPTION}>
+        <Sparks className="size-3.5 shrink-0 text-positive" />
+        <span className="truncate">{ASSISTANT_NAME}</span>
+      </span>
+      <button
+        type="button"
+        title={`View ${ASSISTANT_NAME}'s live huddle notes`}
+        aria-label={`View ${ASSISTANT_NAME}'s live huddle notes`}
+        onClick={onOpenNotes}
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
+      />
+    </li>
+  );
+}
+
 interface TilesProps {
   huddle: JoinedHuddle;
   /** Whose screen shows large, and so not among the tiles. */
@@ -212,10 +250,12 @@ interface TilesProps {
   onEnlarge: (userId: UserId) => void;
   /** Every tile's shape, and its size where their list doesn't give it one. */
   shape: string;
+  /** @ProjektBot notetaker tile state when invited into the huddle. */
+  notetaker?: { recording: boolean; loading: boolean; progress: number; onOpenNotes: () => void };
 }
 
 /** A huddle's tiles: the screens shared that don't show large, this tab's own first, then everyone in it. */
-function Tiles({ huddle, staged, onEnlarge, shape }: TilesProps) {
+function Tiles({ huddle, staged, onEnlarge, shape, notetaker }: TilesProps) {
   const nameOf = useNameOf();
   return (
     <>
@@ -229,6 +269,7 @@ function Tiles({ huddle, staged, onEnlarge, shape }: TilesProps) {
         const picture = you ? huddle.camera : (huddle.watched.get(person.user.id) ?? null);
         return <Tile key={person.user.id} person={person} name={nameOf(person.user)} you={you} picture={picture} className={shape} />;
       })}
+      {notetaker && <NotetakerTile {...notetaker} className={shape} />}
     </>
   );
 }
@@ -290,7 +331,11 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
   // The screen's shape is that of most until its picture says its own.
   const [shaped, setShaped] = useState<Shaped | null>(null);
   const shape = shaped && shaped.userId === staged?.id ? shaped.shape : SCREEN_SHAPE;
-  const tileCount = count + (huddle.screen ? 1 : 0) + Math.max(0, sharing.length - 1);
+  // Local Whisper / Groq huddle notes panel & @ProjektBot notetaker state.
+  const [notesOpen, setNotesOpen] = useState(false);
+  const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
+  const transcribing = transcript.status === "recording" || transcript.status === "loading";
+  const tileCount = count + (huddle.screen ? 1 : 0) + Math.max(0, sharing.length - 1) + (transcript.botJoined ? 1 : 0);
   // Tiles are as large as the workspace's video quality sends a camera's picture to show.
   const quality = useHuddleVideo();
   const stage = staged && stagedScreen ? { user: staged, stream: stagedScreen, ...stageLayout(tileCount, shape, space.width, space.height, quality) } : null;
@@ -323,10 +368,6 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
     showThread(false);
     threadTool.current?.focus();
   };
-  // Local Whisper huddle notes panel (mutually exclusive with Thread on narrow viewports).
-  const [notesOpen, setNotesOpen] = useState(false);
-  const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
-  const transcribing = transcript.status === "recording" || transcript.status === "loading";
   const toggleNotes = (open: boolean) => {
     setNotesOpen(open);
     if (open && huddle.thread) showHuddleThread(false);
@@ -397,7 +438,22 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
               className={cn("grid auto-rows-max", !stage ? "m-auto" : stage.beside ? "my-auto mr-auto max-h-full overflow-y-auto" : "min-h-0 flex-1 content-start justify-center overflow-y-auto")}
               style={{ gap: TILE_GAP, gridTemplateColumns: `repeat(${columns}, ${stage ? `minmax(0, ${width}px)` : `${width}px`})` }}
             >
-              <Tiles huddle={huddle} staged={stage?.user.id} onEnlarge={setChosen} shape={square ? "aspect-square" : "aspect-[4/3]"} />
+              <Tiles
+                huddle={huddle}
+                staged={stage?.user.id}
+                onEnlarge={setChosen}
+                shape={square ? "aspect-square" : "aspect-[4/3]"}
+                notetaker={
+                  transcript.botJoined
+                    ? {
+                        recording: transcript.status === "recording",
+                        loading: transcript.status === "loading",
+                        progress: transcript.progress,
+                        onOpenNotes: () => toggleNotes(true),
+                      }
+                    : undefined
+                }
+              />
             </ul>
           </div>
           {/* Last, so over the people and a screen they share. */}

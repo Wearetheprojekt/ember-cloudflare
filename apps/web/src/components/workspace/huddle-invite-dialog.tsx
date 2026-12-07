@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import type { Room, User, UserId } from "@ember/protocol";
+import { ASSISTANT_NAME, type Room, type User, type UserId } from "@ember/protocol";
 import { MAX_HUDDLE_INVITED } from "@ember/protocol/huddles";
 import { useFlash } from "@/components/flash";
-import { Search, Xmark } from "@/components/icons/iconoir";
+import { Search, Sparks, Xmark } from "@/components/icons/iconoir";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useNameOf } from "@/hooks/use-directory";
 import { useMounted } from "@/hooks/use-mounted";
@@ -11,6 +11,7 @@ import { fetchRoomSettings, isSignedOut } from "@/lib/api";
 import { PEOPLE_PAGE, soughtName } from "@/lib/directs";
 import { invitable, invitedNow } from "@/lib/huddle-people";
 import { inviteToHuddle, OPEN_HUDDLE, type JoinedHuddle } from "@/lib/huddle-store";
+import { huddleTranscriptState, inviteProjektBotToHuddle, removeProjektBotFromHuddle, watchHuddleTranscript } from "@/lib/huddle-transcriber";
 import { byName } from "@/lib/people";
 import { cn } from "@/lib/utils";
 import { useJoinsNoHuddle } from "./huddle-button";
@@ -80,6 +81,7 @@ export function HuddleInviteDialog({ huddle, room, meId, opener, onClose, onFail
   const browse = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const { members, ask } = useMembers(room, onFailed);
+  const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
   const [typed, setTyped] = useState("");
   const [pages, setPages] = useState(1);
   // Whether the list has its search, which it keeps however few are left to invite, so that it isn't
@@ -173,6 +175,42 @@ export function HuddleInviteDialog({ huddle, room, meId, opener, onClose, onFail
         <DialogDescription className="leading-[1.65] text-muted-foreground wrap-anywhere">
           People in {place} who aren’t in the huddle. Ember rings whoever you invite, unless they’ve turned {direct ? "its" : "the room’s"} notifications off.
         </DialogDescription>
+
+        {/* AI Notetaker invite row: lets anyone invite @ProjektBot into the huddle like Fireflies. */}
+        <div className="mt-4 flex items-center gap-3 rounded-[10px] border bg-surface px-3 py-2.5">
+          <img src="/assistant-avatar.svg" alt="" className="size-9 shrink-0 rounded-full object-cover" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold text-foreground">{ASSISTANT_NAME}</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                <Sparks className="size-2.5" />
+                Notetaker
+              </span>
+            </div>
+            <p className="truncate text-xs text-muted-foreground">
+              {transcript.botJoined ? "In this huddle taking live notes" : "Joins the huddle & documents notes in the thread"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (transcript.botJoined) {
+                removeProjektBotFromHuddle();
+                flash("notice", `${ASSISTANT_NAME} left the huddle.`);
+              } else {
+                inviteProjektBotToHuddle(nameOf);
+                flash("notice", `${ASSISTANT_NAME} joined the huddle to take notes.`);
+              }
+              onClose();
+            }}
+            className={cn(
+              "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-xs font-semibold",
+              transcript.botJoined ? "border bg-background text-foreground hover:bg-hover" : "bg-foreground text-background hover:opacity-90",
+            )}
+          >
+            {transcript.botJoined ? "Remove" : "Invite"}
+          </button>
+        </div>
 
         {searchable && (
           // A label, so a tap anywhere on it reaches the field.

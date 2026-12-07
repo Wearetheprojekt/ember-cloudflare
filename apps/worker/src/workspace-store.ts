@@ -2597,8 +2597,11 @@ export const MESSAGE_BOTS = `SELECT users.id, bots.answers,
     CROSS JOIN users ON users.id = bots.user_id
   WHERE users.role = ${BOT} AND users.status = ${ACTIVE} AND users.id <> ?2
     AND (bots.answers = 0 OR NOT EXISTS (SELECT 1 FROM users AS authors WHERE authors.id = ?2 AND authors.role = ${BOT}))
-    AND EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id)
-    AND (users.id IN (SELECT value FROM json_each(?3)) OR EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct'))
+    AND (
+      (EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id)
+        AND (users.id IN (SELECT value FROM json_each(?3)) OR EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct')))
+      OR (users.id = '${ASSISTANT_ID}' AND users.id IN (SELECT value FROM json_each(?3)))
+    )
     AND ${answersTo("?2", "?1")}
     AND ?4 > (SELECT applied_seq FROM rooms WHERE id = ?1)
   ORDER BY lower(users.name), users.id`;
@@ -3491,10 +3494,11 @@ const MENTIONABLE_PEOPLE = `SELECT ${DIRECTORY_COLUMNS} FROM users
   WHERE status = ${ACTIVE} AND (name LIKE '%' || ?1 || '%' OR username LIKE ?1 || '%') AND ${askedBy("?2")}
   ORDER BY lower(name), id LIMIT ${MENTIONABLE_PAGE}`;
 
-/** The same of room ?2's members (`Current.user.rooms.find(room_id).users`), for ?3. */
+/** The same of room ?2's members (`Current.user.rooms.find(room_id).users`), plus @ProjektBot when active so it can be mentioned in any DM or private room, for ?3. */
 const MENTIONABLE_MEMBERS = `SELECT ${DIRECTORY_COLUMNS}
-  FROM memberships JOIN users ON users.id = memberships.user_id
-  WHERE memberships.room_id = ?2 AND users.status = ${ACTIVE} AND (users.name LIKE '%' || ?1 || '%' OR users.username LIKE ?1 || '%')
+  FROM users
+  WHERE (users.id IN (SELECT user_id FROM memberships WHERE room_id = ?2) OR users.id = '${ASSISTANT_ID}')
+    AND users.status = ${ACTIVE} AND (users.name LIKE '%' || ?1 || '%' OR users.username LIKE ?1 || '%')
     AND ${askedBy("?3")}
   ORDER BY lower(users.name), users.id LIMIT ${MENTIONABLE_PAGE}`;
 

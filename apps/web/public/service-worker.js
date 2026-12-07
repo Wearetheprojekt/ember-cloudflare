@@ -1,6 +1,16 @@
-// Campfire's service worker (app/views/pwa/service_worker.js): it shows each push as a notification,
-// sets the app's badge to the push's count, and opens the push's page when its notification is clicked.
-// Everything below this comment is Campfire's, byte for byte.
+// Service worker for ProjektChat push notifications: shows each push with The Projekt's icon and
+// monochrome status-bar badge, updates the app badge count, and opens the message's room on click.
+
+const NOTIFICATION_ICON = "/logos/app-icon-192.png?v=2"
+const NOTIFICATION_BADGE = "/logos/notification-badge.png?v=1"
+
+self.addEventListener("install", () => {
+  self.skipWaiting()
+})
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim())
+})
 
 self.addEventListener("push", async (event) => {
   const data = await event.data.json()
@@ -8,7 +18,11 @@ self.addEventListener("push", async (event) => {
 })
 
 async function showNotification({ title, options }) {
-  return self.registration.showNotification(title, options)
+  return self.registration.showNotification(title, {
+    ...options,
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
+  })
 }
 
 async function updateBadgeCount({ data: { badge } }) {

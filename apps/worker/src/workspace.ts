@@ -6081,8 +6081,8 @@ export class Workspace extends DurableObject<Env> {
   private async assistantIn(roomId: RoomId, askerId: UserId): Promise<AssistantAccess | null> {
     // Before anything is read, as `roomAccess` takes it.
     const authorizedAt = Date.now();
-    const [account, member, picks, kind] = await Promise.all([this.joinableAccount(), this.store.isMember(roomId, ASSISTANT_ID), this.store.assistantPicks(askerId), this.store.roomKind(roomId)]);
-    if (!account?.assistant || !member) return null;
+    const [account, picks, kind] = await Promise.all([this.joinableAccount(), this.store.assistantPicks(askerId), this.store.roomKind(roomId)]);
+    if (!account?.assistant || kind === null) return null;
     const [opened, offered] = await Promise.all([this.openedAssistant(account), this.offeredForAnswers(account.assistant.accountId)]);
     if (opened) this.moveToProviderEndpoints(account.assistant, opened);
     const picked = pickedModelOf(account.assistant, picks);

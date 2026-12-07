@@ -17,6 +17,8 @@ export interface TranscriptEntry {
 
 export interface HuddleTranscriptState {
   status: TranscriberStatus;
+  /** Whether @ProjektBot has been invited into the huddle as a Fireflies-style AI notetaker. */
+  botJoined: boolean;
   provider: TranscriberProvider | null;
   progress: number;
   device: string | null;
@@ -39,6 +41,7 @@ const listeners = new Set<() => void>();
 
 let state: HuddleTranscriptState = {
   status: "idle",
+  botJoined: false,
   provider: null,
   progress: 0,
   device: null,
@@ -113,6 +116,19 @@ export function unregisterHuddleAudioTrack(userId: UserId): void {
 export function clearHuddleAudioTracks(): void {
   stopHuddleTranscription();
   activeTracks.clear();
+  if (state.botJoined) emit({ botJoined: false });
+}
+
+/** Invites @ProjektBot into the huddle as an AI notetaker and begins transcribing automatically. */
+export function inviteProjektBotToHuddle(nameOf: (user: User) => string): void {
+  if (!state.botJoined) emit({ botJoined: true });
+  void startHuddleTranscription(nameOf);
+}
+
+/** Removes @ProjektBot from the huddle and stops transcribing. */
+export function removeProjektBotFromHuddle(): void {
+  stopHuddleTranscription();
+  if (state.botJoined) emit({ botJoined: false });
 }
 
 /** Clears saved transcript entries. */

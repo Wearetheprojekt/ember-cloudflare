@@ -9,8 +9,8 @@ import {
   clearHuddleTranscript,
   formatTranscriptMarkdown,
   huddleTranscriptState,
+  removeProjektBotFromHuddle,
   startHuddleTranscription,
-  stopHuddleTranscription,
   watchHuddleTranscript,
 } from "@/lib/huddle-transcriber";
 import { cn } from "@/lib/utils";
@@ -53,7 +53,7 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
   const usingGroq = transcript.provider === "groq";
 
   const toggleRecording = () => {
-    if (recording || loading) stopHuddleTranscription();
+    if (recording || loading) removeProjektBotFromHuddle();
     else void startHuddleTranscription(nameOf);
   };
 
@@ -70,7 +70,7 @@ export function HuddleTranscript({ room, me, messageId, onClose, onShowThread }:
 
   const summarizeWithBot = () => {
     if (!hasEntries || roomStatus !== "open") return;
-    if (recording || loading) stopHuddleTranscription();
+    if (recording || loading || transcript.botJoined) removeProjektBotFromHuddle();
     const body = buildSummaryMessageHtml(transcript.entries);
     const ok = frames.send({
       type: "message.create",

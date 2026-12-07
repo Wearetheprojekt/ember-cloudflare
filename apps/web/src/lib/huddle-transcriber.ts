@@ -66,6 +66,8 @@ let silenceSamples = 0;
 let speakerCounts = new Map<UserId, number>();
 let chunkSeq = 0;
 let resolveSpeakerName: (user: User) => string = (user) => user.name;
+let currentHuddleLabel = "Huddle";
+let delivering = false;
 
 function emit(patch: Partial<HuddleTranscriptState>) {
   state = { ...state, ...patch };
@@ -112,11 +114,79 @@ export function unregisterHuddleAudioTrack(userId: UserId): void {
   detachTrack(userId);
 }
 
-/** Stops active recording and clears registered tracks when leaving a huddle. */
+/** Sets the display name of the active huddle (used as the heading when delivered to the host's DM). */
+export function setHuddleTranscriptLabel(label: string): void {
+  if (label.trim()) currentHuddleLabel = label.trim();
+}
+
+/** Resets all transcript state so every new huddle starts fresh with zero record of prior calls. */
+export function resetHuddleTranscript(): void {
+  stopHuddleTranscription(false);
+  pcmBuffers = [];
+  bufferedSamples = 0;
+  speechDetected = false;
+  silenceSamples = 0;
+  speakerCounts = new Map();
+  delivering = false;
+  emit({ status: "idle", botJoined: false, entries: [], pendingChunks: 0, error: null });
+}
+
+/** Waits briefly for any in-flight transcription chunks to finish before delivering the final transcript. */
+async function waitForPendingChunks(timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (state.pendingChunks > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+}
+
+/**
+ * Stops transcribing, flushes any remaining speech, immediately delivers the full transcript to the
+ * host's private DM with `@ProjektBot`, and clears local transcript state so no old record remains.
+ */
+export async function deliverTranscriptToHostDm(): Promise<{ roomId: string } | null> {
+  if (delivering) return null;
+  delivering = true;
+  try {
+    stopHuddleTranscription(true);
+    await waitForPendingChunks();
+    const entriesToSend = state.entries;
+    if (entriesToSend.length === 0) {
+      emit({ botJoined: false, entries: [], pendingChunks: 0, error: null });
+      return null;
+    }
+    const label = currentHuddleLabel;
+    // Clear immediately so a subsequent call never sees old entries.
+    emit({ status: "idle", botJoined: false, entries: [], pendingChunks: 0, error: null });
+    const res = await fetch("/api/huddles/transcribe/deliver", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomName: label, entries: entriesToSend }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { roomId: string };
+  } catch {
+    return null;
+  } finally {
+    delivering = false;
+  }
+}
+
+/**
+ * Stops active recording and clears registered tracks when leaving a huddle. If the host recorded
+ * a transcript during the call, immediately delivers it to their private DM with `@ProjektBot` and
+ * wipes the local transcript so the next call starts clean.
+ */
 export function clearHuddleAudioTracks(): void {
-  stopHuddleTranscription();
+  const hasContent = state.entries.length > 0 || state.pendingChunks > 0 || (speechDetected && bufferedSamples > 0);
+  if (hasContent) {
+    void deliverTranscriptToHostDm();
+  } else {
+    stopHuddleTranscription(false);
+    emit({ status: "idle", botJoined: false, entries: [], pendingChunks: 0, error: null });
+  }
   activeTracks.clear();
-  if (state.botJoined) emit({ botJoined: false });
 }
 
 /** Invites @ProjektBot into the huddle as an AI notetaker and begins transcribing automatically. */
@@ -462,9 +532,9 @@ export async function startHuddleTranscription(nameOf: (user: User) => string): 
   }
 }
 
-/** Stops capturing huddle audio and flushes any remaining speech buffer. */
-export function stopHuddleTranscription(): void {
-  flushBuffer();
+/** Stops capturing huddle audio and optionally flushes any remaining speech buffer. */
+export function stopHuddleTranscription(flush = true): void {
+  if (flush) flushBuffer();
   for (const userId of [...connectedSources.keys()]) detachTrack(userId);
   try {
     processorNode?.disconnect();

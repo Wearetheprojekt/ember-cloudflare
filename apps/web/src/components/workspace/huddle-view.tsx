@@ -10,7 +10,7 @@ import { facesAway } from "@/lib/huddle-devices";
 import { STICKERS } from "@/lib/huddle-stickers";
 import { OPEN_HUDDLE, openHuddle, showHuddleSticker, showHuddleThread, takeCamerasIn, type JoinedHuddle } from "@/lib/huddle-store";
 import { cameraSizeFor, SCREEN_SHAPE, stageLayout, TILE_GAP, tilesLayout } from "@/lib/huddle-tiles";
-import { huddleTranscriptState, watchHuddleTranscript } from "@/lib/huddle-transcriber";
+import { huddleTranscriptState, setHuddleTranscriptLabel, watchHuddleTranscript } from "@/lib/huddle-transcriber";
 import { cn } from "@/lib/utils";
 import { HuddleInviteDialog } from "./huddle-invite-dialog";
 import { HuddlePicture } from "./huddle-picture";
@@ -331,11 +331,17 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
   // The screen's shape is that of most until its picture says its own.
   const [shaped, setShaped] = useState<Shaped | null>(null);
   const shape = shaped && shaped.userId === staged?.id ? shaped.shape : SCREEN_SHAPE;
+  // Only the huddle host (first person holding the call) can use AI transcription & invite @ProjektBot.
+  const isHost = huddle.you !== null && huddle.people[0]?.user.id === huddle.you.id;
+  useEffect(() => {
+    setHuddleTranscriptLabel(name);
+  }, [name]);
   // Local Whisper / Groq huddle notes panel & @ProjektBot notetaker state.
   const [notesOpen, setNotesOpen] = useState(false);
   const transcript = useSyncExternalStore(watchHuddleTranscript, huddleTranscriptState);
   const transcribing = transcript.status === "recording" || transcript.status === "loading";
-  const tileCount = count + (huddle.screen ? 1 : 0) + Math.max(0, sharing.length - 1) + (transcript.botJoined ? 1 : 0);
+  const botTileVisible = isHost && transcript.botJoined;
+  const tileCount = count + (huddle.screen ? 1 : 0) + Math.max(0, sharing.length - 1) + (botTileVisible ? 1 : 0);
   // Tiles are as large as the workspace's video quality sends a camera's picture to show.
   const quality = useHuddleVideo();
   const stage = staged && stagedScreen ? { user: staged, stream: stagedScreen, ...stageLayout(tileCount, shape, space.width, space.height, quality) } : null;
@@ -371,10 +377,6 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
   const toggleNotes = (open: boolean) => {
     setNotesOpen(open);
     if (open && huddle.thread) showHuddleThread(false);
-  };
-  const openThreadFromNotes = () => {
-    setNotesOpen(false);
-    if (threadId !== undefined) showThread(true);
   };
   return (
     <section
@@ -444,7 +446,7 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
                 onEnlarge={setChosen}
                 shape={square ? "aspect-square" : "aspect-[4/3]"}
                 notetaker={
-                  transcript.botJoined
+                  botTileVisible
                     ? {
                         recording: transcript.status === "recording",
                         loading: transcript.status === "loading",
@@ -460,8 +462,8 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
           <RisingReactions huddle={huddle} />
         </div>
         {/* A thread is its message's, so another huddle's is another thread. */}
-        {room && notesOpen ? (
-          <HuddleTranscript room={room} me={me} messageId={huddle.messageId} onClose={() => setNotesOpen(false)} onShowThread={openThreadFromNotes} />
+        {room && isHost && notesOpen ? (
+          <HuddleTranscript onClose={() => setNotesOpen(false)} />
         ) : (
           room && threadId !== undefined && huddle.thread && <HuddleThread key={threadId} room={room} me={me} messageId={threadId} autoFocus={threadAsked} onClose={closeThread} />
         )}
@@ -482,11 +484,11 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
               <ScreenTool huddle={huddle} />
               <RaiseHandTool huddle={huddle} stickers />
               <ReactTool />
-              {room && <NotesTool shown={notesOpen} recording={transcribing} onShow={toggleNotes} />}
+              {room && isHost && <NotesTool shown={notesOpen} recording={transcribing} onShow={toggleNotes} />}
               {room && threadId !== undefined && (
                 <ThreadTool
                   ref={threadTool}
-                  shown={!notesOpen && huddle.thread}
+                  shown={!(isHost && notesOpen) && huddle.thread}
                   onShow={(shown) => {
                     if (shown) setNotesOpen(false);
                     showThread(shown);
@@ -501,7 +503,7 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
           <LeaveButton />
         </div>
       </footer>
-      {room && inviteOpener && <HuddleInviteDialog huddle={huddle} room={room} meId={me.id} opener={inviteOpener} onClose={() => setInviteOpener(null)} onFailed={onFailed} />}
+      {room && inviteOpener && <HuddleInviteDialog huddle={huddle} room={room} meId={me.id} isHost={isHost} opener={inviteOpener} onClose={() => setInviteOpener(null)} onFailed={onFailed} />}
     </section>
   );
 }

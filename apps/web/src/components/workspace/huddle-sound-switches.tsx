@@ -48,7 +48,7 @@ export function HuddleSoundSwitches({ sounds, askForSounds, onFailed }: Props) {
         </h2>
         <p className={NOTE}>Choose which huddle sounds you hear. Your choices apply everywhere you're signed in.</p>
       </div>
-      {HUDDLE_SOUNDS.map((sound) => (
+      {HUDDLE_SOUNDS.filter((sound) => sound !== "music").map((sound) => (
         <SoundSwitch key={sound} id={`huddle-sound-${sound}`} label={HUDDLE_SOUND_LABELS[sound]} on={sounds[sound]} save={(on) => save({ [sound]: on })} />
       ))}
     </section>

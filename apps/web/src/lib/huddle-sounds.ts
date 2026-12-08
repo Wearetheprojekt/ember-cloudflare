@@ -1,11 +1,10 @@
 import type { HuddleSpeaker } from "./huddle-speaker";
-import { heardSounds, watchHeardSounds } from "./huddle-store";
+import { heardSounds } from "./huddle-store";
 // Each a file of its own, which the page's content policy lets it fetch, as it wouldn't a `data:` address.
 import joinedUrl from "./huddle-sounds/joined.mp3?no-inline";
 import leftUrl from "./huddle-sounds/left.mp3?no-inline";
-import musicUrl from "./huddle-sounds/music.mp3?no-inline";
 
-/** How long someone is the only one in a huddle before its music starts. */
+/** Kept exported for compatibility; alone hold music is disabled. */
 export const MUSIC_AFTER_MS = 5_000;
 
 /** The browser's own copies of the sounds' files this page has fetched, by the files' addresses. */
@@ -66,15 +65,8 @@ export function sound(name: string, url: string): Sound {
 export function huddleSounds(speaker: HuddleSpeaker) {
   const joined = sound("joined", joinedUrl);
   const left = sound("left", leftUrl);
-  const music = sound("music", musicUrl);
-  music.audio.loop = true;
-  let alone = false;
-  /** Whether the music is due: the tab's person is the only one in the huddle, and hears its music. */
-  let due = false;
   /** Whether the huddle has ended for the tab, after which it plays nothing but the sound of its ending. */
   let ended = false;
-  /** Runs out once its person has been alone long enough to hear the music. */
-  let musicTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * Plays `sound`, one of the two of someone joining or leaving, as soon as it has its file, if the tab's
@@ -96,38 +88,15 @@ export function huddleSounds(speaker: HuddleSpeaker) {
   // turned off, and then one turned on since is fetched as it's first due.
   if (heardSounds().chimes) for (const each of [joined, left]) void each.load().catch(() => {});
 
-  /** Starts the music's five seconds once it's due, and stops it as soon as it isn't. */
-  const cueMusic = () => {
-    const now = alone && heardSounds().music;
-    if (now === due) return;
-    due = now;
-    clearTimeout(musicTimer);
-    musicTimer = undefined;
-    if (!due) return speaker.stop(music.audio);
-    // Fetched while they wait, and so never for a huddle nobody is alone in, nor for someone who doesn't hear it.
-    const loading = music.load().then(() => true, () => false);
-    const waited: ReturnType<typeof setTimeout> = (musicTimer = setTimeout(async () => {
-      // Not once it has stopped being due, even if it is again by now.
-      if ((await loading) && musicTimer === waited) speaker.play(music.audio);
-    }, MUSIC_AFTER_MS));
-  };
-  const setAlone = (now: boolean) => {
-    alone = now;
-    cueMusic();
-  };
-  const unwatch = watchHeardSounds(cueMusic);
-
   return {
     /** Someone joined the huddle. */
     joined: () => chime(joined),
     /** Someone else left it. */
     left: () => chime(left),
-    /** Says whether the tab's person is the only one in the huddle now. */
-    setAlone,
-    /** The huddle has ended for the tab: its music stops, and the sound of leaving plays if the room had let the tab in. */
+    /** Alone hold music is disabled. */
+    setAlone: (_now: boolean) => {},
+    /** The huddle has ended for the tab: the sound of leaving plays if the room had let the tab in. */
     end(letIn: boolean) {
-      unwatch();
-      setAlone(false);
       ended = true;
       if (letIn) chime(left, true);
     },

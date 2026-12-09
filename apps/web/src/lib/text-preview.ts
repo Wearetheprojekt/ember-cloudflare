@@ -10,9 +10,17 @@ export const MAX_SHOWN_TEXT_SIZE = 64 * 1024;
 /** The kinds of text whose types aren't `text/*`: JSON and XML of any sort, scripts, SQL, YAML, TOML and TeX. */
 const TEXT_APPLICATIONS = /^application\/(?:(?:[\w.-]+\+)?(?:json|xml)|javascript|x-sh|x-bat|sql|x-yaml|yaml|toml|x-tex|x-latex)$/;
 
-/** Whether a message shows the text of `file`: text, of up to 64 KiB, with something in it. */
-export const showsText = ({ contentType, byteSize }: Pick<StoredFile, "contentType" | "byteSize">) =>
-  byteSize > 0 && byteSize <= MAX_SHOWN_TEXT_SIZE && (contentType.startsWith("text/") || TEXT_APPLICATIONS.test(contentType));
+/** Whether `file` is a Markdown document, by its MIME type or filename extension. */
+export const isMarkdownFile = ({ name, contentType }: Pick<StoredFile, "contentType"> & { name?: string }) =>
+  contentType === "text/markdown" ||
+  contentType === "text/x-markdown" ||
+  (name !== undefined && /\.(?:md|markdown|mdown|mkd)$/i.test(name));
+
+/** Whether a message shows the text of `file`: text (or a Markdown file), of up to 64 KiB, with something in it. */
+export const showsText = (file: Pick<StoredFile, "contentType" | "byteSize"> & { name?: string }) =>
+  file.byteSize > 0 &&
+  file.byteSize <= MAX_SHOWN_TEXT_SIZE &&
+  (file.contentType.startsWith("text/") || TEXT_APPLICATIONS.test(file.contentType) || isMarkdownFile(file));
 
 /** The languages a code block highlights, by the extensions of files written in them: highlight.js's names for them. */
 const LANGUAGES = new Map([

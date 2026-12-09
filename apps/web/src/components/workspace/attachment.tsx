@@ -3,10 +3,11 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject 
 import { Lightbox } from "@/components/lightbox";
 import type { Size } from "@/lib/previews";
 import { svgDataUrl } from "@/lib/svg-preview";
-import { fileText, languageOf, showsText } from "@/lib/text-preview";
+import { fileText, isMarkdownFile, languageOf, showsText } from "@/lib/text-preview";
 import { cn } from "@/lib/utils";
 import { Code } from "./code-block";
 import { FileCard } from "./file-card";
+import { MarkdownDocument } from "./markdown-preview";
 
 /** How much of a file's text shows before the rest folds behind Show more, as a bot's card folds its text. */
 const FOLD_CHARACTERS = 700;
@@ -150,23 +151,28 @@ function TextPreview({ file }: { file: StoredFile }) {
   const textId = useId();
   const shown = text?.trim() ? text.replace(/\r\n?/g, "\n").replace(/\n$/, "") : null;
   const long = shown !== null && (shown.length > FOLD_CHARACTERS || shown.split("\n").length > FOLD_LINES);
-  const language = languageOf(file.name);
+  const markdown = isMarkdownFile(file);
+  const language = markdown ? undefined : languageOf(file.name);
   return (
     <div ref={element} className="max-w-full">
       {shown !== null && (
         <>
-          <div className="message-content">
-            <Code
-              id={textId}
-              code={shown}
-              copied={text ?? undefined}
-              language={language}
-              plain={language === undefined}
-              className={cn(long && (open ? "max-h-[min(640px,70dvh)] overflow-y-auto" : FOLDED))}
-            >
-              {shown}
-            </Code>
-          </div>
+          {markdown ? (
+            <MarkdownDocument id={textId} markdown={shown} raw={text ?? undefined} folded={long} expanded={open} />
+          ) : (
+            <div className="message-content">
+              <Code
+                id={textId}
+                code={shown}
+                copied={text ?? undefined}
+                language={language}
+                plain={language === undefined}
+                className={cn(long && (open ? "max-h-[min(640px,70dvh)] overflow-y-auto" : FOLDED))}
+              >
+                {shown}
+              </Code>
+            </div>
+          )}
           {long && (
             <button
               type="button"
@@ -174,7 +180,10 @@ function TextPreview({ file }: { file: StoredFile }) {
               aria-controls={textId}
               onClick={() => {
                 // Folded again, it shows its first lines, however far it was scrolled while open.
-                if (open) element.current!.querySelector("pre")!.scrollTop = 0;
+                if (open) {
+                  const scroller = markdown ? document.getElementById(textId) : element.current?.querySelector<HTMLElement>("pre");
+                  if (scroller) scroller.scrollTop = 0;
+                }
                 setOpen(!open);
               }}
               className="block cursor-pointer text-sm font-medium text-link hover:underline touch:min-h-11"
